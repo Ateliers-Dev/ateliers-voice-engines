@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
 
     <!-- NuGet パッケージ情報 -->
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.1.2-alpha.1</Version>
     <!-- 共通公開処理がツールの版を指定しても、本体の依存版は維持する。 -->
     <PackageVersion>$(Version)</PackageVersion>
     <PackageId>Ateliers.Voice.Engines</PackageId>
@@ -23,9 +23,9 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
 
     <!-- Assembly情報 -->
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion>
-    <InformationalVersion>0.1.0-alpha.1</InformationalVersion>
+    <AssemblyVersion>0.1.2.0</AssemblyVersion>
+    <FileVersion>0.1.2.0</FileVersion>
+    <InformationalVersion>0.1.2-alpha.1</InformationalVersion>
 
     <!-- NuGet パッケージ設定 -->
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
