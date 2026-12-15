@@ -1,121 +1,146 @@
-﻿name: CI/CD Pipeline
-
+name: Voice CI and release
 on:
   push:
-    branches: [ master ]
-    tags: [ 'v*' ]
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches: [ master ]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'nuget.org に公開する既存のタグ (v<版>)'
+        type: string
+        required: true
 
-env:
-  DOTNET_VERSION: '10.0.x'
-  CONFIGURATION: 'Release'
-  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+permissions:
+  contents: read
 
 jobs:
-  # ビルド & テスト
-  build-and-test:
+  verify:
     runs-on: ubuntu-latest
-    
-    permissions:
-      contents: read
-      checks: write  # test-reporter 用
-      pull-requests: write  # PR へのコメント用
-    
+    outputs:
+      projects: ${{ steps.select.outputs.projects }}
+      version: ${{ steps.select.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
-          fetch-depth: 0  # GitVersion などで使用する場合
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 公開対象の確認
+        id: select
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
+            throw '手動公開は main から実行してください。'
+          }
+          git check-ref-format "refs/tags/$env:TAG"
+          if ($LASTEXITCODE) { throw 'タグ名が不正です。' }
+          git checkout --detach "refs/tags/$env:TAG"
+          if ($LASTEXITCODE) { throw 'タグがありません。' }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'main に未反映のタグです。' }
+          $projects = ./scripts/select-packages.ps1 $env:TAG
+          "projects=$projects" >> $env:GITHUB_OUTPUT
+          "version=$($env:TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
-          restore-keys: |
-            ${{ runner.os }}-nuget-
-
-      - name: Restore dependencies
-        run: dotnet restore
-
-      - name: Build
-        run: dotnet build --configuration ${{ env.CONFIGURATION }} --no-restore
-
-      - name: Test
-        run: dotnet test --configuration ${{ env.CONFIGURATION }} --no-build --verbosity normal --collect:"XPlat Code Coverage" --logger "trx;LogFileName=test-results.trx" --filter "Category!=Integration"
-
-      - name: Upload test results
+          dotnet-version: '10.0.x'
+      - name: R2 から復元
+        env:
+          FEED_PUBLIC_BASE_URI: ${{ secrets.NUGET_FEED_R2_PUBLIC_BASE_URI }}
+        run: |
+          [[ "$FEED_PUBLIC_BASE_URI" == https://*/ ]] || { echo "::error::R2 のベース URL が未設定または不正です"; exit 1; }
+          dotnet restore --configfile NuGet.Config
+      - run: dotnet build -c Release --no-restore
+      - run: dotnet test -c Release --no-build --filter "Category!=Integration" --logger trx --collect:"XPlat Code Coverage"
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
           name: test-results
           path: |
             **/TestResults/**/*.trx
             **/TestResults/**/*.xml
-
-      - name: Publish test results
-        if: always()
-        uses: dorny/test-reporter@v1
-        with:
-          name: Test Results
-          path: '**/TestResults/**/test-results.trx'
-          reporter: dotnet-trx
-          fail-on-error: true
-
-      - name: Upload coverage to Codecov (optional)
-        if: success()
-        uses: codecov/codecov-action@v4
-        with:
-          files: '**/TestResults/**/coverage.cobertura.xml'
-          fail_ci_if_error: false
-
-  # NuGet パッケージ公開（Tagプッシュ時のみ）
-  publish-nuget:
-    needs: build-and-test
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    
-    permissions:
-      contents: write  # GitHub Releases 用
-      packages: write  # GitHub Packages 用（オプション）
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Restore dependencies
-        run: dotnet restore
-
-      - name: Build
-        run: dotnet build --configuration ${{ env.CONFIGURATION }} --no-restore
-
-      - name: Pack all projects
-        run: |
-          dotnet pack src/Ateliers.Voice.Engines/Ateliers.Voice.Engines.csproj --configuration ${{ env.CONFIGURATION }} --no-build --output ./packages
-          dotnet pack src/Ateliers.Voice.Engines.VoicevoxTools/Ateliers.Voice.Engines.VoicevoxTools.csproj --configuration ${{ env.CONFIGURATION }} --no-build --output ./packages
-          dotnet pack src/Ateliers.Voice.Engines.VoicePeakTools/Ateliers.Voice.Engines.VoicePeakTools.csproj --configuration ${{ env.CONFIGURATION }} --no-build --output ./packages
-
-      - name: Publish to NuGet.org
-        run: dotnet nuget push ./packages/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ secrets.NUGET_API_KEY }} --skip-duplicate
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
-        with:
-          files: ./packages/*.*nupkg
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+      - name: パッケージの検証
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FEED_PUBLIC_BASE_URI: ${{ secrets.NUGET_FEED_R2_PUBLIC_BASE_URI }}
+          PROJECTS: ${{ steps.select.outputs.projects }}
+          VERSION: ${{ steps.select.outputs.version }}
+        run: |
+          if (!$env:PROJECTS) {
+            dotnet pack -c Release --no-build -o packages
+            if ($LASTEXITCODE) { throw 'pack 失敗' }
+          } else {
+            foreach ($project in (ConvertFrom-Json $env:PROJECTS)) {
+              dotnet pack $project -c Release --no-build -o packages -p:Version=$env:VERSION -p:PackageVersion=$env:VERSION
+              if ($LASTEXITCODE) { throw "pack 失敗: $project" }
+            }
+          }
+          ./scripts/test-packages.ps1 -NugetOrgOnly:($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch')
+      - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.projects
+        with:
+          name: release-packages
+          path: packages/*nupkg
+          if-no-files-found: error
+
+  publish-feed:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: verify
+    strategy:
+      max-parallel: 1
+      matrix:
+        project: ${{ fromJSON(needs.verify.outputs.projects) }}
+    uses: Ateliers-Dev/ateliers-nuget-feed-workflows/.github/workflows/sleet-feed.yml@v1
+    with:
+      operation: publish
+      config-path: .github/nuget-feed.config.json
+      source-repository: ${{ github.repository }}
+      source-ref: ${{ github.sha }}
+      project: ${{ matrix.project }}
+      version: ${{ needs.verify.outputs.version }}
+    secrets:
+      R2_ACCOUNT_ID: ${{ secrets.NUGET_FEED_R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.NUGET_FEED_R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.NUGET_FEED_R2_SECRET_ACCESS_KEY }}
+      R2_PUBLIC_BASE_URI: ${{ secrets.NUGET_FEED_R2_PUBLIC_BASE_URI }}
+
+  release:
+    needs: publish-feed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" packages/*nupkg --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
+
+  publish-nuget-org:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: packages
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          test -n "$NUGET_API_KEY"
+          for package in packages/*.nupkg; do
+            dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+          done

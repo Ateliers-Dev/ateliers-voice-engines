@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -14,8 +14,8 @@
     <Product>Ateliers Voice Engines</Product>
     <Description>VOICEVOX Core を使用した音声生成エンジン</Description>
     <PackageTags>voicevox;voice;tts;speech;synthesis;audio;wav;</PackageTags>
-    <PackageProjectUrl>https://github.com/yuu-git/ateliers-voice-engines</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/yuu-git/ateliers-voice-engines</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/Ateliers-Dev/ateliers-voice-engines</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Ateliers-Dev/ateliers-voice-engines</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
