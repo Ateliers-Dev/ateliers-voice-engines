@@ -49,7 +49,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: R2 から復元
-        env:
         run: |
           dotnet restore --configfile NuGet.Config
       - run: dotnet build -c Release --no-restore
